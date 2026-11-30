@@ -215,7 +215,8 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
             sql.append(DB.getFullTableName(this.schema, RELATIONMEMBER));
             sql.append(" where relation_id = ");            
             sql.append(relation.getOSMIDString());
-            sql.append(";");  
+            sql.append(" AND deleted = false");
+            sql.append(";");
 
             ResultSet qResultRelation = sql.executeWithResult();
 
@@ -251,6 +252,7 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
                 }
                 sql.append(" where osm_id = ");
                 sql.append(id.toString());
+                sql.append(" AND deleted = false");
                 sql.append(";");
 
                 // debug stop
@@ -458,6 +460,7 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
                 sql.append(" AND id < "); // excluding lower
                 sql.append(this.upperID.toString());
                 sql.append(" AND classcode != -1 "); // excluding untyped entities 
+                sql.append(" AND deleted = false"); // excluding retained tombstones
                 if(namedEntitiesOnly) {
                     sql.append(" AND (serializedtags like '%004name%' OR classcode != -1)"); // entities with a name OR classcode
                 }
@@ -548,7 +551,9 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
         sql.append(DB.getFullTableName(this.schema, WAYMEMBER));
         sql.append(" where way_id = ");            
         sql.append(way.getOSMIDString());
-        sql.append(");");  
+        sql.append(" AND deleted = false");
+        sql.append(") AND deleted = false");
+        sql.append(";");
 
         ResultSet qResultNode = sql.executeWithResult();
 

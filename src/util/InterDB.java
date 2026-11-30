@@ -135,8 +135,9 @@ public class InterDB {
             sql.append(DB.getCreateTableBegin(schema, WAYMEMBER));
             // add table specifics
             sql.append(",");
-            sql.append("way_id bigint, ");
-            sql.append("node_id bigint");
+            sql.append("way_id bigint,");
+            sql.append("node_id bigint,");
+            sql.append("deleted boolean NOT NULL DEFAULT false");
             sql.append(");");
             sql.forceExecute();
 
@@ -147,11 +148,12 @@ public class InterDB {
             sql.append(DB.getCreateTableBegin(schema, RELATIONMEMBER));
             // add table specifics
             sql.append(",");
-            sql.append("relation_id bigint NOT NULL, ");
+            sql.append("relation_id bigint NOT NULL,");
             sql.append("node_id bigint,");
             sql.append("way_id bigint,");
             sql.append("member_rel_id bigint,");
-            sql.append("role character varying");
+            sql.append("role character varying,");
+            sql.append("deleted boolean NOT NULL DEFAULT false");
             sql.append(");");
             sql.forceExecute();
 //            System.out.println("intermediate database is ready for import");

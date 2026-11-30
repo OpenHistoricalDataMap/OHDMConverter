@@ -94,10 +94,22 @@ public class OHDMUpdateInter {
         try {
             // Start update process in intermediate
 
+            // Add tombstone flags to existing membership tables. New schemas already have these columns.
+            sqlInterUpdate.append("ALTER TABLE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".waynodes ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("ALTER TABLE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relationmember ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false");
+            sqlInterUpdate.forceExecute();
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                                   setup.. reset all flags                                                  //
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+            // Entity flags are recalculated for this snapshot; membership tombstones persist until OHDM closure.
             System.out.print("reset flags in intermediate.nodes");
             // NODES
             /*
@@ -144,7 +156,7 @@ public class OHDMUpdateInter {
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: intermediate flags reset; update database unchanged
+            // Status: entity flags reset; retained membership tombstones remain deleted; update database unchanged.
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                                 mark tags as still valid in intermediate                                   //
@@ -217,7 +229,7 @@ public class OHDMUpdateInter {
             /*
             Find entities which exist in the old intermediate tables but not in the
             update tables. Mark them as deleted; related ways and relations are
-            marked indirectly below and the deleted entities are removed later.
+            marked indirectly below. Keep the old rows and memberships for the later OHDM step.
             */
 
             // NODES
@@ -268,7 +280,8 @@ public class OHDMUpdateInter {
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: deleted entities marked in intermediate database, update-db unchanged
+            // Status: deleted entities are marked but retained in intermediate with their old OHDM IDs and memberships.
+            // The update database is unchanged.
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                       Remove unchanged entities from update db                                             //
@@ -307,7 +320,8 @@ public class OHDMUpdateInter {
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: unchanged entries removed from update database
+            // Status: unchanged entries removed from update database. Intermediate still contains deleted
+            // entities as well as unchanged/current entities; deleted rows are not physically removed.
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                       mark changes in geometries and in entities                                           //
@@ -334,7 +348,7 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".nodes as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".nodes as new where old.osm_id = new.osm_id AND (old.longitude != new.longitude OR old.latitude != new.latitude))");
+            sqlInterUpdate.append(".nodes as new where old.osm_id = new.osm_id AND (old.longitude IS DISTINCT FROM new.longitude OR old.latitude IS DISTINCT FROM new.latitude))");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
@@ -353,6 +367,7 @@ public class OHDMUpdateInter {
                   and n.osm_id = wn.node_id
             );
             */
+            // mark indirectly changed ways as result of related nodes
             System.out.print("mark geometry change in intermediate ways as result of geometry change (or deletion) of related node. Flag: " + OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append("update ");
             sqlInterUpdate.append(interSchema);
@@ -368,13 +383,14 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append("(select  way_id, node_id from ");
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".waynodes) as wn");
-            sqlInterUpdate.append(" where (n.deleted OR n.");
+            sqlInterUpdate.append(" where wn.deleted = false AND (n.deleted OR n.");
             sqlInterUpdate.append(OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append(") AND n.osm_id = wn.node_id)");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
+            // mark indirectly changed relations as result of related nodes
             System.out.print("mark geometry change in intermediate relations as result of geometry change (or deletion) of related node. Flag: " + OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append("update ");
             sqlInterUpdate.append(interSchema);
@@ -390,7 +406,7 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append("(select  relation_id, node_id from ");
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".relationmember) as rm");
-            sqlInterUpdate.append(" where (n.deleted OR n.");
+            sqlInterUpdate.append(" where rm.deleted = false AND (n.deleted OR n.");
             sqlInterUpdate.append(OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append(") AND n.osm_id = rm.node_id)");
 
@@ -408,12 +424,12 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".ways as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".ways as new where old.osm_id = new.osm_id AND old.node_ids != new.node_ids)");
+            sqlInterUpdate.append(".ways as new where old.osm_id = new.osm_id AND old.node_ids IS DISTINCT FROM new.node_ids)");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // mark indirectly changed relations
+            // mark indirectly changed relations as result of related ways
             System.out.print("mark geometry change in relations as result of geometry change (or deletion) of related way. Flag: " + OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append("update ");
             sqlInterUpdate.append(interSchema);
@@ -429,7 +445,7 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append("(select  relation_id, way_id from ");
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".relationmember) as rm");
-            sqlInterUpdate.append(" where (w.deleted OR w.");
+            sqlInterUpdate.append(" where rm.deleted = false AND (w.deleted OR w.");
             sqlInterUpdate.append(OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append(") AND w.osm_id = rm.way_id)");
 
@@ -447,12 +463,12 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".relations as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".relations as new where old.osm_id = new.osm_id AND old.member_ids != new.member_ids)");
+            sqlInterUpdate.append(".relations as new where old.osm_id = new.osm_id AND old.member_ids IS DISTINCT FROM new.member_ids)");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // mark indirectly changed relations
+            // mark indirectly changed relations as result of related relations
             System.out.print("mark geometry change in relations as result of geometry change (or deletion) of related relation. Flag: " + OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append("update ");
             sqlInterUpdate.append(interSchema);
@@ -468,119 +484,51 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append("(select  relation_id, member_rel_id from ");
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".relationmember) as rm");
-            sqlInterUpdate.append(" where (r.deleted OR r.");
+            sqlInterUpdate.append(" where rm.deleted = false AND (r.deleted OR r.");
             sqlInterUpdate.append(OHDMUpdateInter.GEOMETRY_CHANGED_TAG);
             sqlInterUpdate.append(") AND r.osm_id = rm.member_rel_id)");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: geometries changed directly or indirectly marked; update database unchanged
+            // Status: geometries changed directly or indirectly marked; deleted entities and old memberships
+            // still remain in intermediate; update database unchanged.
 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//                       remove entities which are marked as deleted                                          //
+//                 retain deleted entities and tombstone their memberships                                    //
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-            ////////////// remove deleted nodes now
-
-            // remove nodes from waynodes
-            System.out.print("delete lines from waynodes table with removed nodes");
-            sqlInterUpdate.append("delete from ");
+            // Keep deleted parent rows and their OHDM IDs until the OHDM history links have been closed.
+            // The member tables have no entity parent flag, so mark affected membership rows individually.
+            System.out.print("mark memberships of deleted nodes and ways");
+            sqlInterUpdate.append("UPDATE ");
             sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".waynodes where node_id IN (");
-            sqlInterUpdate.append("select ");
-            sqlInterUpdate.append("osm_id from ");
+            sqlInterUpdate.append(".waynodes AS link SET deleted = true WHERE link.deleted = false AND (");
+            sqlInterUpdate.append("link.way_id IN (SELECT osm_id FROM ");
             sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".nodes where deleted = true)");
+            sqlInterUpdate.append(".ways WHERE deleted = true) OR link.node_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".nodes WHERE deleted = true))");
+            sqlInterUpdate.forceExecute();
 
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relationmember AS link SET deleted = true WHERE link.deleted = false AND (");
+            sqlInterUpdate.append("link.relation_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relations WHERE deleted = true) OR link.node_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".nodes WHERE deleted = true) OR link.way_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".ways WHERE deleted = true) OR link.member_rel_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relations WHERE deleted = true))");
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // remove nodes from relationsmember
-            System.out.print("delete lines from relationmember table with removed nodes");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".relationmember where node_id IN (");
-            sqlInterUpdate.append("select ");
-            sqlInterUpdate.append("osm_id from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".nodes where deleted = true)");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            // now remove deleted nodes from nodes
-            System.out.print("delete nodes from nodes table");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".nodes where deleted = true");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            //////////////////// remove deleted ways now
-
-            // remove ways from waynodes
-            System.out.print("delete lines from waynodes table with removed ways");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".waynodes where way_id IN (");
-            sqlInterUpdate.append("select ");
-            sqlInterUpdate.append("osm_id from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".ways where deleted = true)");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            // remove ways from relationsmember
-            System.out.print("delete lines from relationmember table with removed ways");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".relationmember where way_id IN (");
-            sqlInterUpdate.append("select ");
-            sqlInterUpdate.append("osm_id from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".ways where deleted = true)");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            // now remove deleted ways
-            System.out.print("delete ways from ways table");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".ways where deleted = true");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            //////////////// remove deleted relations now
-
-            // remove deleted relations from relationmember
-            System.out.print("delete lines from relationmember table with removed relations");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".relationmember where member_rel_id IN (");
-            sqlInterUpdate.append("select ");
-            sqlInterUpdate.append("osm_id from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".relations where deleted = true)");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            // now remove deleted relations
-            System.out.print("delete relations from relations table");
-            sqlInterUpdate.append("delete from ");
-            sqlInterUpdate.append(interSchema);
-            sqlInterUpdate.append(".relations where deleted = true");
-
-            sqlInterUpdate.forceExecute();
-            System.out.println("...ok");
-
-            // Status: deleted entries and dependent membership rows removed; update database unchanged
+            // Status: deleted entities and affected memberships remain in intermediate as tombstones
+            // for the later OHDM step; only their deleted flags changed. Update database is unchanged.
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                              mark entities with changed object                                             //
@@ -607,7 +555,11 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".nodes as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".nodes as new where old.osm_id = new.osm_id AND old.serializedtags != new.serializedtags)");
+            sqlInterUpdate.append(".nodes as new where old.osm_id = new.osm_id AND (");
+            sqlInterUpdate.append("old.serializedtags IS DISTINCT FROM new.serializedtags OR ");
+            sqlInterUpdate.append("old.classcode IS DISTINCT FROM new.classcode OR ");
+            sqlInterUpdate.append("old.otherclasscodes IS DISTINCT FROM new.otherclasscodes OR ");
+            sqlInterUpdate.append("old.has_name IS DISTINCT FROM new.has_name))");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
@@ -623,7 +575,11 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".ways as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".ways as new where old.osm_id = new.osm_id AND old.serializedtags != new.serializedtags)");
+            sqlInterUpdate.append(".ways as new where old.osm_id = new.osm_id AND (");
+            sqlInterUpdate.append("old.serializedtags IS DISTINCT FROM new.serializedtags OR ");
+            sqlInterUpdate.append("old.classcode IS DISTINCT FROM new.classcode OR ");
+            sqlInterUpdate.append("old.otherclasscodes IS DISTINCT FROM new.otherclasscodes OR ");
+            sqlInterUpdate.append("old.has_name IS DISTINCT FROM new.has_name))");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
@@ -639,12 +595,17 @@ public class OHDMUpdateInter {
             sqlInterUpdate.append(interSchema);
             sqlInterUpdate.append(".relations as old, ");
             sqlInterUpdate.append(updateSchema);
-            sqlInterUpdate.append(".relations as new where old.osm_id = new.osm_id AND old.serializedtags != new.serializedtags)");
+            sqlInterUpdate.append(".relations as new where old.osm_id = new.osm_id AND (");
+            sqlInterUpdate.append("old.serializedtags IS DISTINCT FROM new.serializedtags OR ");
+            sqlInterUpdate.append("old.classcode IS DISTINCT FROM new.classcode OR ");
+            sqlInterUpdate.append("old.otherclasscodes IS DISTINCT FROM new.otherclasscodes OR ");
+            sqlInterUpdate.append("old.has_name IS DISTINCT FROM new.has_name))");
 
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: changed objects marked in intermediate database; update database unchanged
+            // Status: changed objects marked in intermediate; deleted entity rows remain flagged there.
+            // Update database is unchanged.
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                       extend validity of unchanged entities in ohdm                                        //
@@ -804,7 +765,8 @@ public class OHDMUpdateInter {
             sqlInterUpdate.forceExecute();
             System.out.println("...ok");
 
-            // Status: update entries are marked new or non-new; intermediate change flags remain set
+            // Status: update entries are marked new or non-new; intermediate change flags and deleted
+            // entity tombstones remain set.
 
             /*
              * Situation: Intermediate DB is tagged.
@@ -814,98 +776,198 @@ public class OHDMUpdateInter {
              *
              * update db
              * contains entries which are
-             * changed since last update or
-             * new
+             * changed since last update or new
              */
 
-            // update intermediate entries with changed objects
+            // Synchronize all object attributes that define the imported OHDM object from update to intermediate.
+            System.out.print("update changed object attributes in intermediate");
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".nodes AS old SET serializedtags = new.serializedtags, ");
+            sqlInterUpdate.append("classcode = new.classcode, otherclasscodes = new.otherclasscodes, ");
+            sqlInterUpdate.append("has_name = new.has_name FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".nodes AS new WHERE old.osm_id = new.osm_id AND old.object_changed = true");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".ways AS old SET serializedtags = new.serializedtags, ");
+            sqlInterUpdate.append("classcode = new.classcode, otherclasscodes = new.otherclasscodes, ");
+            sqlInterUpdate.append("has_name = new.has_name FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".ways AS new WHERE old.osm_id = new.osm_id AND old.object_changed = true");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relations AS old SET serializedtags = new.serializedtags, ");
+            sqlInterUpdate.append("classcode = new.classcode, otherclasscodes = new.otherclasscodes, ");
+            sqlInterUpdate.append("has_name = new.has_name FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relations AS new WHERE old.osm_id = new.osm_id AND old.object_changed = true");
+            sqlInterUpdate.forceExecute();
+            System.out.println("...ok");
+
+            // Synchronize all geometry object attributes that define the imported geometry object from update to intermediate.
+            System.out.print("update changed geometry source columns in intermediate");
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".nodes AS old SET longitude = new.longitude, latitude = new.latitude FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".nodes AS new WHERE old.osm_id = new.osm_id AND old.geom_changed = true");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".ways AS old SET node_ids = new.node_ids FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".ways AS new WHERE old.osm_id = new.osm_id AND old.geom_changed = true");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relations AS old SET member_ids = new.member_ids FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relations AS new WHERE old.osm_id = new.osm_id AND old.geom_changed = true");
+            sqlInterUpdate.forceExecute();
+            System.out.println("...ok");
+
+            // The update tables contain only new or timestamp-changed elements:
+            // refresh timestamps even when the imported attributes themselves are identical.
+            System.out.print("refresh timestamps in intermediate");
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".nodes AS old SET tstamp = new.tstamp FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".nodes AS new WHERE old.osm_id = new.osm_id");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".ways AS old SET tstamp = new.tstamp FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".ways AS new WHERE old.osm_id = new.osm_id");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relations AS old SET tstamp = new.tstamp FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relations AS new WHERE old.osm_id = new.osm_id");
+            sqlInterUpdate.forceExecute();
+            System.out.println("...ok");
+
+            // Retain old memberships for version closure; insert the current member list as active rows.
+            System.out.print("mark old waynode memberships as deleted");
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".waynodes AS old SET deleted = true WHERE old.deleted = false AND old.way_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".ways)");
+            sqlInterUpdate.forceExecute();
+
+            // Insert changed and new entries from update.waynodes as active memberships.
+            sqlInterUpdate.append("INSERT INTO ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".waynodes (way_id, node_id, deleted) SELECT source.way_id, source.node_id, false FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".waynodes AS source INNER JOIN ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".ways AS changed ON changed.osm_id = source.way_id");
+            sqlInterUpdate.forceExecute();
+            System.out.println("...ok");
+
+            // Retain prior relation memberships for OHDM closure; append current members as active rows.
+            System.out.print("mark old relation-member links as deleted");
+            sqlInterUpdate.append("UPDATE ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relationmember AS old SET deleted = true WHERE old.deleted = false AND old.relation_id IN (SELECT osm_id FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relations)");
+            sqlInterUpdate.forceExecute();
+
+            sqlInterUpdate.append("INSERT INTO ");
+            sqlInterUpdate.append(interSchema);
+            sqlInterUpdate.append(".relationmember (relation_id, node_id, way_id, member_rel_id, role, deleted) ");
+            sqlInterUpdate.append("SELECT source.relation_id, source.node_id, source.way_id, ");
+            sqlInterUpdate.append("source.member_rel_id, source.role, false FROM ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relationmember AS source INNER JOIN ");
+            sqlInterUpdate.append(updateSchema);
+            sqlInterUpdate.append(".relations AS changed ON changed.osm_id = source.relation_id");
+            sqlInterUpdate.forceExecute();
+            System.out.println("...ok; old rows are tombstoned and current rows are active");
 
             /*
-             * TODO: copy changed object attributes from the update database into the intermediate database for nodes, ways and relations.
-             *
-             * ways:
-            UPDATE
-                interSchema.ways AS iw
-            SET
-                serializedtags = uw.serializedtags,
-                classcode = uw.classcode,
-                otherclasscodes = uw.otherclasscodes,
-                tstamp = uw.tstamp
-            FROM
-                updateSchema.ways AS uw
-            WHERE
-                iw.osm_id = uw.osm_id
-                AND iw.object_changed = true;
-
-            TODO: add the equivalent updates for nodes and relations.
-             */
-
-            // copy new id lists to intermediate entities with changed geometry
-            /*
-            TODO: update geometry-dependent IDs and timestamps from the update
-            database for entries marked with geom_changed = true.
-
-            ways:
-            UPDATE
-                interSchema.ways AS iw
-            SET
-                node_ids = uw.node_ids,
-                tstamp = uw.tstamp
-            FROM
-                updateSchema.ways AS uw
-            WHERE
-                iw.osm_id = uw.osm_id
-                AND iw.geom_changed = true;
-
-            nodes:
-            UPDATE
-                interSchema.nodes AS inodes
-            SET
-                longitude = unodes.longitude,
-                latitude = unodes.latitude,
-                tstamp = unodes.tstamp
-            FROM
-                updateSchema.nodes AS unodes
-            WHERE
-                inodes.osm_id = unodes.osm_id
-                AND inodes.geom_changed = true;
-
-            TODO: add the equivalent update for relations.
-            */
-
-        // TODO: copy all related waynodes and relationmember rows for changed/new entities.
-            // TODO: suppress duplicate imports before writing to OHDM.
-
-            /*
-            The intermediate database is tagged as follows:
+            The intermediate database keeps unchanged/current rows and deleted tombstones:
             valid: unchanged since the previous import (matching timestamp)
             geom_changed: geometry was directly or indirectly changed
             object_changed: serialized tags or class information changed
+            deleted: entity or membership is absent from the current OSM snapshot
 
-            The update database contains changed and new entries.
+            The update database contains changed and new entries. Tombstones in intermediate remain
+            available until the later OHDM step closes their historical links.
             */
-
-        /*
-            TODO: Step 2 - extend validity in OHDM for entities that are unchanged
-            in both object and geometry. The final validity date is the update date.
-        */
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                                         import changes into OHDM                                           //
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
         /*
-            Note: An initial import sets the validity end column to a default value.
-            TODO: set that default validity end value to the update date.
-        */
-
-        /*
-           Situation: the intermediate and update databases are now classified.
-           Entries marked as object_new in the update database are imported as new.
-
-           object_changed imports or updates the OHDM object and object-geometry link.
-           geom_changed imports or updates the geometry and object-geometry link.
-        */
+         * Geplanter Ablauf für den Import von Intermediate/Update nach OHDM
+         *
+         * 1. Stichtag festlegen: updateDateString wird zu Beginn des Prozesses einmal ermittelt
+         *    oder explizit per Kommandozeilenargument vorgegeben.
+         *    Das heißt ein mehrwöchiger Lauf verwendet für alle Datensätze denselben Stichtag.
+         *
+         * 2. Alte Daten bis zum OHDM-Abschluss erhalten: Gelöschte Nodes, Ways und Relations bleiben
+         *    mit deleted=true in den Entity-Tabellen stehen. Betroffene waynodes-/relationmember-Zeilen
+         *    werden ebenfalls mit deleted=true markiert; bei geänderten Mitgliedschaften bleiben die alten
+         *    Zeilen als Tombstones erhalten und die aktuelle Mitgliedschaft wird zusätzlich aktiv eingefügt.
+         *    Grund: OHDM speichert keine OSM-IDs. Würden die alten Intermediate-Zeilen oder Mitgliedschaften
+         *    vor dem Schließen ihrer OHDM-Links entfernt/überschrieben, fehlten die alten OHDM-IDs und
+         *    Mitgliedsreferenzen zur Zuordnung. Die alten Verweise bleiben in Intermediate, bis OHDM sie verarbeitet hat.
+         *
+         * 3. OSM-Provenienz sicherstellen: OHDM-Verknüpfungen müssen ihrer OSM-Entität zugeordnet
+         *    werden können. Dafür wird eine Zuordnung (OSM-Typ/-ID -> geoobject_geometry-Zeile)
+         *    verwendet und für vorhandene Daten soweit möglich aus den erhaltenen Intermediate-Zeilen aufgebaut.
+         *    Grund: geoobject_geometry speichert OHDM-Objekt-/Geometrie-IDs, aber keine OSM-Typ-/ID.
+         *    Der bestehende OSM-Import vergibt für akzeptierte Entitäten ohne Namen die gemeinsame
+         *    Dummy-ID 0 (geoobject 0 wird in OHDM_DB angelegt). Damit können z.B. Relationslinks
+         *    verschiedener OSM-Relationen dieselbe Quell-ID tragen. Ein Schließen nur anhand dieser
+         *    ID könnte also auch Links einer unveränderten Relation beenden; ohne Zuordnung ließen sich
+         *    geänderte oder gelöschte Relationslinks umgekehrt nicht gezielt schließen.
+         *
+         * 4. Unveränderte Entitäten verlängern: Für als valid markierte Entitäten die passende,
+         *    weiterhin gültige geoobject_geometry-Verknüpfung bis zum offenen Enddatum verlängern.
+         *    Dabei Objekt, Zieltyp/-ID, Klassifikation, Rolle und Provenienz berücksichtigen.
+         *
+         * 5. Neue Daten bereitstellen: Neue Nodes/Ways/Relations samt waynodes und relationmember
+         *    aus Update in Intermediate übernehmen. Anschließend in Abhängigkeitsreihenfolge importieren:
+         *    Nodes, dann Ways, dann Relations, damit Geometrien und Mitglieder verfügbar sind.
+         *
+         * 6. Geänderte Entitäten versionieren: Alte Verknüpfungen am Tag vor dem Stichtag schließen
+         *    und neue Verknüpfungen ab dem Stichtag anlegen. Bei reiner Geometrieänderung bleibt
+         *    die geoobject-ID erhalten und eine neue Geometrie wird angelegt. Bei Namens- oder
+         *    Klassifikationswechsel entsteht eine neue geoobject-ID. Geänderte Relationsmitgliedschaften
+         *    werden über die Provenienz-Zuordnung geschlossen und mit den aktuellen Mitgliedern neu angelegt.
+         *
+         * 7. Neue Entitäten ab dem Stichtag anlegen. Gelöschte Entitäten erhalten keine Folgeversion.
+         *    Ihre letzte Verknüpfung wird am Vortag des Stichtags beendet. Erst nach erfolgreichem Schließen
+         *    der OHDM-Links dürfen die deleted-Entity- und Membership-Tombstones aus Intermediate entfernt werden.
+         *
+         * Annahmen/Entscheidungen, die bei Bedarf geändert werden können:
+         * - valid_until für aktuelle Daten ist der letzte gültige Kalendertag. Die alte Version einer Entität endet am Vortag,
+         *   wenn die neue Version am Stichtag beginnt; so überschneiden sich die Versionen nicht.
+         * - 9999-12-31 bedeutet „bis auf Weiteres gültig“ und ist das Enddatum neuer bzw. verlängerter
+         *   aktueller Verknüpfungen.
+         * - Der Update-Stichtag, nicht der einzelne OSM-timestamp, bestimmt valid_since der neuen Version.
+         * - Das lokale OHDM-DDL ist maßgeblich; es legt Klassifikation, Tags und Rolle auf
+         *   geoobject_geometry ab, auch wenn die Wiki-Beschreibung davon abweicht.
+         * - Die vorhandenen Flags valid, object_changed, geom_changed, object_new und deleted gelten
+         *   als Klassifikation für unverändert, geändert, neu und gelöscht.
+         */
 
         }
         catch(SQLException se) {

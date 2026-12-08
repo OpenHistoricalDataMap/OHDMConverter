@@ -907,29 +907,37 @@ public class OHDMUpdateInter {
         /*
          * Geplanter, noch nicht implementierter Ablauf für den Import von IntermediateDB nach OHDM
          *
-         * 1. Stichtag festlegen: updateDateString wird zu Beginn des Prozesses einmal ermittelt
-         *    oder explizit per Kommandozeilenargument vorgegeben.
-         *    Das heißt ein mehrwöchiger Lauf verwendet für alle Datensätze denselben Stichtag.
+         * 1. OSM-Export-Tag festlegen: Der Tag, an welchem der vollständige OSM-Snapshot exportiert
+         *    wurde, wird übermittelt. Auch wenn der Import länger dauert, gilt dieser Tag einheitlich
+         *    für alle Datensätze.
          *
-         * 2. Unveränderte Verknüpfungen offen lassen: Sie werden nicht geschlossen und bleiben bis
-         *    zum offenen Enddatum gültig.
+         * 2. valid_until der unveränderten Verknüpfungen (valid-flag) aktualisieren:
+         *    valid_until auf den OSM-Export-Tag setzen.
          *
-         * 3. Alte Verknüpfungen für geänderte oder gelöschte Entitäten am Tag vor dem Stichtag schließen.
+         * 3. Alte Verknüpfungen für geänderte oder gelöschte Entitäten unverändert lassen:
+         *    Ihr valid_until bleibt der OSM-Export-Tag des vorherigen Imports. Gelöschte Entitäten
+         *    erhalten keine neue Version.
          *
-         * 4. Neue und geänderte Daten ab dem Stichtag importieren: Nodes zuerst, danach Ways und Relations,
-         *    damit referenzierte Geometrien und Mitglieder bereits vorhanden sind. Bei reiner Geometrieänderung
-         *    bleibt die geoobject-ID erhalten und eine neue Geometrie wird angelegt. Bei Namens- oder
-         *    Klassifikationswechsel entsteht eine neue geoobject-ID. Geänderte Relationsmitgliedschaften
+         * 4. Neue und geänderte Daten importieren:
+         *    Nodes zuerst, danach Ways und Relations, damit referenzierte Geometrien und Mitglieder bereits vorhanden sind.
+         *
+         *    valid_since folgt für neue Daten dabei der Logik: zuerst den OSM-since-Tag verwenden,
+         *    falls vorhanden, sonst den OSM-timestamp und falls auch dieser fehlt den Folgetag des letzten Export-Tages.
+         *
+         *    valid_since für geänderte Daten:
+         *    Der Folgetag des vorherigen valid_until
+         *
+         *    valid_until ist der OSM-Export-Tag des aktuellen Snapshots.
+         *
+         *    Bei reiner Geometrieänderung bleibt die geoobject-ID erhalten und eine neue Geometrie wird angelegt.
+         *    Bei Namens- oder Klassifikationswechsel entsteht eine neue geoobject-ID. Geänderte Relationsmitgliedschaften
          *    werden anhand der in IntermediateDB gespeicherten alten und aktuellen Mitgliedschaften aktualisiert.
          *
          * 5. Nach erfolgreichem OHDM-Update die in IntermediateDB mit deleted = true markierten
          *    Entities und Memberships entfernen.
          *
          * Annahmen/Entscheidungen, die bei Bedarf geändert werden können:
-         * - valid_until für aktuelle Daten ist der letzte gültige Kalendertag. Die alte Version einer Entität endet am Vortag,
-         *   wenn die neue Version am Stichtag beginnt; so überschneiden sich die Versionen nicht.
-         * - 9999-12-31 bedeutet „bis auf Weiteres gültig“ und ist das Enddatum aktueller Verknüpfungen.
-         * - Der Update-Stichtag, nicht der einzelne OSM-timestamp, bestimmt valid_since der neuen Version.
+         * - Der OSM-Export-Tag bestimmt valid_until der aktuellen Daten.
          */
 
         }

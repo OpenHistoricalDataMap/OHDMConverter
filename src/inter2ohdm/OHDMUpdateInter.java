@@ -1,11 +1,13 @@
 package inter2ohdm;
 
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
-import java.util.Date;
 
+import util.DB;
+import util.OHDM_DB;
 import util.Parameter;
 import util.SQLStatementQueue;
 
@@ -24,7 +26,7 @@ public class OHDMUpdateInter {
     private static final String OBJECT_NEW_TAG = "object_new";
     public static void main(String args[]) throws IOException, SQLException {
 
-        if(args.length < 3 || args.length > 4) {
+        if(args.length != 4) {
             System.err.println("parameter required: " +
                     "intermediate, " +
                     "update_intermediate, " +
@@ -37,32 +39,28 @@ public class OHDMUpdateInter {
         String updateDBParameterFile = args[1];
         String ohdmParameterFile = args[2];
 
-        String updateDateString = null;
+        String updateDateString;
         SimpleDateFormat simpleDateFormat = new SimpleDateFormat("yyyy-MM-dd");
         simpleDateFormat.setLenient(false);
 
-        if(args.length == 3) {
-            // use now as date
-            updateDateString = simpleDateFormat.format(new Date());
-        } else { // got a date string - test it
-            try {
-                if (!args[3].matches("\\d{4}-\\d{2}-\\d{2}")) {
-                    throw new ParseException("expected yyyy-MM-dd", 0);
-                }
-                simpleDateFormat.parse(args[3]);
-            } catch (ParseException e) {
-                System.err.println("wrong date format: " + args[3]);
-                System.err.println("parameter required: " +
-                        "intermediate, " +
-                        "update_intermediate, " +
-                        "ohdm, " +
-                        "update-date-string (yyyy-mm-dd)");
-                System.exit(1);
+        // The snapshot date is required and must be a real yyyy-MM-dd date.
+        try {
+            if (!args[3].matches("\\d{4}-\\d{2}-\\d{2}")) {
+                throw new ParseException("expected yyyy-MM-dd", 0);
             }
-
-            // passed test - string is ok
-            updateDateString = args[3];
+            simpleDateFormat.parse(args[3]);
+        } catch (ParseException e) {
+            System.err.println("wrong date format: " + args[3]);
+            System.err.println("parameter required: " +
+                    "intermediate, " +
+                    "update_intermediate, " +
+                    "ohdm, " +
+                    "update-date-string (yyyy-mm-dd)");
+            System.exit(1);
         }
+
+        // passed test - string is ok
+        updateDateString = args[3];
 
         Parameter interDBParameters = new Parameter(interDBParameterFile);
         Parameter updateDBParameters = new Parameter(updateDBParameterFile);
@@ -899,45 +897,84 @@ public class OHDMUpdateInter {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                                         import changes into OHDM                                           //
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-        // Anmerkung: Bei OSM-Dummy-Objects wie sie in src/inter2ohdm/OHDMImporter.java:400–416 erzeugt werden, werden nicht berücksichtigt
-        // Es könnte dazu fühen, dass Änderungen auf eines dieser Objekte zu Änderungen aller Entitäten mit dieser ID führen können.
+            ////// Extend validity of unchanged entities //////
+            System.out.println("extend validity of unchanged OHDM geometry links");
+            appendValidUntilUpdate(sqlInterUpdate, ohdmSchema, interSchema, "nodes", updateDateString);
+            sqlInterUpdate.forceExecute();
+            appendValidUntilUpdate(sqlInterUpdate, ohdmSchema, interSchema, "ways", updateDateString);
+            sqlInterUpdate.forceExecute();
+            appendValidUntilUpdate(sqlInterUpdate, ohdmSchema, interSchema, "relations", updateDateString);
+            sqlInterUpdate.forceExecute();
+
+            try (Connection sourceConnection = DB.createConnection(interDBParameters);
+                 Connection targetConnection = DB.createConnection(ohdmParameter)) {
+                IntermediateDB intermediateDB = new IntermediateDB(sourceConnection, interSchema);
+                SQLStatementQueue sourceQueue = DB.createSQLStatementQueue(sourceConnection, interDBParameters);
+
+                OHDMImporter importer = new OHDMImporter(
+                        intermediateDB,
+                        updateDateString,
+                        sourceConnection,
+                        targetConnection,
+                        interSchema,
+                        ohdmSchema,
+                        sqlInterUpdate
+                );
+
+                OSMExtractor extractor = new OSMExtractor(sourceConnection, interSchema, importer, 10000);
+
+                ////// Import new entities in dependency order //////
+                System.out.println("import new nodes");
+                extractor.processNewNodes(sourceQueue, false);
+                importer.forceExecute();
+
+                System.out.println("import new ways");
+                extractor.processNewWays(sourceQueue, false);
+                importer.forceExecute();
+
+                System.out.println("import new relations");
+                extractor.processNewRelations(sourceQueue, false);
+                importer.forceExecute();
+            }
+
 
         /*
-         * Geplanter, noch nicht implementierter Ablauf für den Import von IntermediateDB nach OHDM
+         * Noch nicht implementierte Teile des Imports von IntermediateDB nach OHDM
          *
-         * 1. OSM-Export-Tag festlegen: Der Tag, an welchem der vollständige OSM-Snapshot exportiert
-         *    wurde, wird übermittelt. Auch wenn der Import länger dauert, gilt dieser Tag einheitlich
-         *    für alle Datensätze.
+         * Implementiert:
+         * - Der OSM-Export-Tag wird als Pflichtparameter übergeben und für alle neuen Links verwendet.
+         * - valid_until wird für unveränderte Geometrie-Links aller drei Entity-Typen verlängert.
+         * - Neue Nodes, Ways und Relations werden in Abhängigkeitsreihenfolge importiert.
          *
-         * 2. valid_until der unveränderten Verknüpfungen (valid-flag) aktualisieren:
-         *    valid_until auf den OSM-Export-Tag setzen.
+         * Noch nicht implementiert:
+         * - Geänderte Geometrien/Objekte werden noch nicht nach OHDM übertragen.
+         *   OHDMImporter.updateValidity ist derzeit leer; insbesondere fehlen das Schließen alter
+         *   Versionen und die Berechnung des valid_since-Datums.
+         * - Neue verschachtelte Relationsmitgliedschaften werden vom Importer zunächst mit der OSM-ID
+         *   referenziert; die dafür vorgesehene Nachbearbeitung postProcessGGTable ist noch TODO.
          *
-         * 3. Alte Verknüpfungen für geänderte oder gelöschte Entitäten unverändert lassen:
-         *    Ihr valid_until bleibt der OSM-Export-Tag des vorherigen Imports. Gelöschte Entitäten
-         *    erhalten keine neue Version.
-         *
-         * 4. Neue und geänderte Daten importieren:
-         *    Nodes zuerst, danach Ways und Relations, damit referenzierte Geometrien und Mitglieder bereits vorhanden sind.
-         *
-         *    valid_since folgt für neue Daten dabei der Logik: zuerst den OSM-since-Tag verwenden,
-         *    falls vorhanden, sonst den OSM-timestamp und falls auch dieser fehlt den Folgetag des letzten Export-Tages.
-         *
-         *    valid_since für geänderte Daten:
-         *    Der Folgetag des vorherigen valid_until
-         *
-         *    valid_until ist der OSM-Export-Tag des aktuellen Snapshots.
-         *
-         *    Bei reiner Geometrieänderung bleibt die geoobject-ID erhalten und eine neue Geometrie wird angelegt.
-         *    Bei Namens- oder Klassifikationswechsel entsteht eine neue geoobject-ID. Geänderte Relationsmitgliedschaften
-         *    werden anhand der in IntermediateDB gespeicherten alten und aktuellen Mitgliedschaften aktualisiert.
-         *
-         * 5. Nach erfolgreichem OHDM-Update die in IntermediateDB mit deleted = true markierten
-         *    Entities und Memberships entfernen.
+         * - Gelöschte Entities/Memberships werden noch nicht aus IntermediateDB entfernt.
+         *   Ohne verlässliche Erfolgsprüfung wäre Cleanup verlustbehaftet.
          *
          * Annahmen/Entscheidungen, die bei Bedarf geändert werden können:
          * - Der OSM-Export-Tag bestimmt valid_until der aktuellen Daten.
+         *
+         * Probleme:
+         * valid-Flag besagt bisher nur, dass das OSM-Element noch existiert und sich der OSM-Timestamp sich nicht verändert hat
+         * unklar ist: hat sich das Objekt seitdem verändert, ohne dass die timestamp sich verändert hat?
+         *
+         * Die Annahme, dass die letzten Änderungen der OHDM-Datenbank beim letzten Import stattgefunden haben, ist falsch:
+         * Externe User können auch Änderungen an der OHDM-Datenbank vornehmen. Ein Vergleich zw. Intermediate und OHDM wäre demnach noch notwendig,
+         * um Änderungen seit dem letzten Import zu erkennen.
+         *
+         * Bei OSM-Dummy-Objects (OHDMImporter.getOSMDummyObject_OHDM_ID) können Änderungen auf ein gemeinsames Objekt
+         * Auswirkungen auf andere Entitäten haben. Vor der Implementierung von Objektänderungen muss diese Zuordnung
+         * berücksichtigt werden.
+         * 
+         * geoobject_content kann nicht aktualisiert werden: IntermediateDB enthält derzeit keine Informationen über die OSM-Content Daten
+         * OHDMImporter.addContentAndURL() ist auskommentiert und unvollständig
          */
 
         }
@@ -951,5 +988,20 @@ public class OHDMUpdateInter {
             System.err.println(sqlOHDM.getCurrentStatement());
             throw se;
         }
+    }
+
+    private static void appendValidUntilUpdate(SQLStatementQueue sql, String ohdmSchema,
+                                               String interSchema, String table,
+                                               String updateDateString) {
+        sql.append("UPDATE ");
+        sql.append(DB.getFullTableName(ohdmSchema, OHDM_DB.TABLE_GEOOBJECT_GEOMETRY));
+        sql.append(" AS gog SET valid_until = '");
+        sql.append(updateDateString);
+        sql.append("' FROM ");
+        sql.append(DB.getFullTableName(interSchema, table));
+        sql.append(" AS inter WHERE inter.valid = true ");
+        sql.append("AND inter.ohdm_object_id = gog.id_geoobject_source ");
+        sql.append("AND inter.ohdm_geom_id = gog.id_target ");
+        sql.append("AND inter.ohdm_geom_type = gog.type_target");
     }
 }

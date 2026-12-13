@@ -68,7 +68,9 @@ public class OHDMImporter extends Importer {
     
     void forceExecute() throws SQLException {
         this.sourceUpdateQueue.forceExecute();
+        this.sourceUpdateQueue.flushThreads();
         this.targetInsertQueue.forceExecute();
+        this.targetInsertQueue.flushThreads();
     }
     
     private String getTodayString() {
@@ -1473,6 +1475,7 @@ public class OHDMImporter extends Importer {
         return false;
     }
 
+    // TODO
     private void updateValidity(OSMElement osmElement, String newOHDMObjectID, 
             String newOHDMGeometryID /*, boolean multipleLinesExpected */) {
         

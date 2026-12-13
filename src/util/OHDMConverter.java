@@ -170,30 +170,37 @@ public class OHDMConverter {
         if(renderingDBConfig != null && rdfFileString != null) {
             OHDMConverter.printMessage("produce RDF/Turtle");
         }
-        
+
+        // One import from OSM-File to IntermediateDB -- no update
         if(osmFile != null && importInterDBConfig != null && updateInterDBConfig == null) {
             OSMImport.main(new String[]{osmFile, importInterDBConfig});
         }
 
+        // One import from IntermediateDB to OHDM-DB -- no update
         if(importInterDBConfig != null && ohdmDBConfig != null && updateInterDBConfig == null) {
             OHDMImporter.main(new String[]{importInterDBConfig, ohdmDBConfig});
         }
 
-        if(updateInterDBConfig != null && importInterDBConfig != null && ohdmDBConfig != null && osmFile != null) {
-            // make an import to temporary intermediate data base
+        // Incremental update process from UpdateDB to IntermediateDB and then from IntermediateDB to OHDM-DB
+        if(updateInterDBConfig != null && importInterDBConfig != null && ohdmDBConfig != null && osmFile != null && dateString != null) {
+            //the meaning of dateString here is the date, when the osmFile was exported
+
+            // make an import to temporary intermediate data base ('UpdateDB')
             OHDMConverter.printMessage("import new osm data into update db");
             OSMImport.main(new String[]{osmFile, updateInterDBConfig});
 
-            // merge temporary and permanent intermediate data base
-            OHDMConverter.printMessage("merge temporary intermediate db into intermediate db");
-            OHDMUpdateInter.main(new String[]{importInterDBConfig, updateInterDBConfig, ohdmDBConfig});
+            // merge temporary ('UpdateDB') and permanent intermediate data base
+            // update OHDM-DB from permanent intermediate data base
+            OHDMConverter.printMessage("merge update db to intermediate and then to ohdm");
+            OHDMUpdateInter.main(new String[]{importInterDBConfig, updateInterDBConfig, ohdmDBConfig, dateString});
         }
 
-        if(updateInterDBConfig != null && importInterDBConfig != null && ohdmDBConfig != null) {
+        // Could be one invocation of OHDMUpdateInter.main too many -- the prior 'if' already adds changes to OHDM
+        /*if(updateInterDBConfig != null && importInterDBConfig != null && ohdmDBConfig != null) {
             // merge changes into ohdm database
             OHDMConverter.printMessage("update ohdm with new osm data");
             OHDMUpdateInter.main(new String[]{importInterDBConfig, ohdmDBConfig});
-        }
+        }*/
 
         if(ohdmDBConfig != null &&  renderingDBConfig != null) {
             OHDM2Rendering.main(new String[]{ohdmDBConfig, renderingDBConfig});

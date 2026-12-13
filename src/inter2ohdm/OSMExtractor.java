@@ -80,13 +80,24 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
     private final BigDecimal steps;
     
     private String calculateInitialIDs(SQLStatementQueue sql, String tableName) {
+        return this.calculateInitialIDs(sql, tableName, null);
+    }
+
+    private String calculateInitialIDs(SQLStatementQueue sql, String tableName, String rowFilter) {
         // first: figure out min and max osm_id in nodes table
-        
+        this.initialMaxID = null;
+        this.initialLowerID = null;
+        this.initialUpperID = null;
+
         String resultString = "unknown";
         
         try {
             sql.append("SELECT min(id), max(id) FROM ");
             sql.append(DB.getFullTableName(this.schema, tableName));
+            if(rowFilter != null) {
+                sql.append(" WHERE ");
+                sql.append(rowFilter);
+            }
             sql.append(";");
 
             ResultSet result = sql.executeWithResult();
@@ -98,7 +109,10 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
 
                 this.initialLowerID = null;
                 this.initialUpperID = null;
-                throw new SQLException("table is empty: " + DB.getFullTableName(this.schema, tableName));
+                if(rowFilter == null) {
+                    throw new SQLException("table is empty: " + DB.getFullTableName(this.schema, tableName));
+                }
+                return null;
             }
 /*
             sql.append("SELECT max(id) FROM ");
@@ -355,19 +369,31 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
         this.processElements(sql, RELATION, namedEntitiesOnly, fromOSMID, toOSMID);
     }
 
-    void processElements(SQLStatementQueue sql, int elementType, boolean namedEntitiesOnly) {
-        String elementTableName = null;
-        switch(elementType) {
-            case NODE:
-                elementTableName = InterDB.NODETABLE;
-                break;
-            case WAY:
-                elementTableName = InterDB.WAYTABLE;
-                break;
-            case RELATION:
-                elementTableName = InterDB.RELATIONTABLE;
-                break;
+    void processNewNodes(SQLStatementQueue sql, boolean namedEntitiesOnly) {
+        this.processNewElements(sql, NODE, namedEntitiesOnly);
+    }
+
+    void processNewWays(SQLStatementQueue sql, boolean namedEntitiesOnly) {
+        this.processNewElements(sql, WAY, namedEntitiesOnly);
+    }
+
+    void processNewRelations(SQLStatementQueue sql, boolean namedEntitiesOnly) {
+        this.processNewElements(sql, RELATION, namedEntitiesOnly);
+    }
+
+    private void processNewElements(SQLStatementQueue sql, int elementType, boolean namedEntitiesOnly) {
+        String elementTableName = getElementTableName(elementType);
+        this.calculateInitialIDs(sql, elementTableName, "object_new = true");
+        if(this.initialMaxID == null) {
+            return;
         }
+
+        this.processElements(sql, elementType, namedEntitiesOnly,
+                this.initialLowerID.plus(), this.initialMaxID, "object_new = true");
+    }
+
+    void processElements(SQLStatementQueue sql, int elementType, boolean namedEntitiesOnly) {
+        String elementTableName = getElementTableName(elementType);
 
         String maxIDString = this.calculateInitialIDs(sql, elementTableName);
         if(this.initialMaxID == null) {
@@ -397,6 +423,12 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
     void processElements(SQLStatementQueue sql, int elementType, boolean namedEntitiesOnly,
         BigDecimal fromID, BigDecimal toID) {
 
+        this.processElements(sql, elementType, namedEntitiesOnly, fromID, toID, null);
+    }
+
+    private void processElements(SQLStatementQueue sql, int elementType, boolean namedEntitiesOnly,
+        BigDecimal fromID, BigDecimal toID, String rowFilter) {
+
         if( (fromID.compareTo(new BigDecimal(0)) == -1)
                 || (toID.compareTo(new BigDecimal(0))  == -1 )) {
 
@@ -404,17 +436,9 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
             return;
         }
 
-        String elementTableName = null;
-        switch(elementType) {
-            case NODE:
-                elementTableName = InterDB.NODETABLE;
-                break;
-            case WAY:
-                elementTableName = InterDB.WAYTABLE;
-                break;
-            case RELATION:
-                elementTableName = InterDB.RELATIONTABLE;
-                break;
+        String elementTableName = getElementTableName(elementType);
+        if(elementTableName == null) {
+            throw new IllegalArgumentException("unknown OSM element type: " + elementType);
         }
 
         /* setup first run
@@ -459,8 +483,13 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
                 sql.append(lowerID.toString());
                 sql.append(" AND id < "); // excluding lower
                 sql.append(this.upperID.toString());
-                sql.append(" AND classcode != -1 "); // excluding untyped entities 
-                sql.append(" AND deleted = false"); // excluding retained tombstones
+                sql.append(" AND classcode != -1 "); // excluding untyped entities
+                sql.append(" AND deleted = false"); // excluding already deleted entities
+                if(rowFilter != null) {
+                    sql.append(" AND (");
+                    sql.append(rowFilter);
+                    sql.append(")");
+                }
                 if(namedEntitiesOnly) {
                     sql.append(" AND (serializedtags like '%004name%' OR classcode != -1)"); // entities with a name OR classcode
                 }
@@ -468,7 +497,7 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
                 ResultSet qResult = sql.executeWithResult();
                 long after = System.currentTimeMillis();
                 this.noteTime(after-before, TIME_SELECT_ELEMENTS);
-                
+
                 while(qResult.next()) {
                     this.number++;
                     this.printStatistics();
@@ -498,17 +527,30 @@ public class OSMExtractor extends IntermediateDB implements TriggerRecipient {
                     this.upperID = initialMaxID.add(new BigDecimal(1)); // last round
                     lastRound = true;
                 }
-                
+
                 this.upperIDString = Util.setCommasInStringValue(this.upperID.toPlainString());
                 this.lowerIDString = Util.setCommasInStringValue(lowerID.toPlainString());
 
             } while(again);
-        } 
+        }
         catch (SQLException ex) {
             // fatal exception.. do not continue
             Util.printExceptionMessage(ex, sql, "when selecting nodes/ways/relation", false);
         }
         this.printFinished(elementTableName);
+    }
+
+    private String getElementTableName(int elementType) {
+        switch(elementType) {
+            case NODE:
+                return InterDB.NODETABLE;
+            case WAY:
+                return InterDB.WAYTABLE;
+            case RELATION:
+                return InterDB.RELATIONTABLE;
+            default:
+                return null;
+        }
     }
         
     private void printExceptionMessage(Exception ex, SQLStatementQueue sql, OSMElement element) {
